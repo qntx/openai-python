@@ -22,4 +22,4 @@ jobs:
       pull-requests: write
       checks: read
       actions: read
-    uses: qntx/workflows/.github/workflows/ops-dependabot.yml@v2
+    uses: qntx/workflows/.github/workflows/ops-dependabot.yml@c463888f2634a5578e70c8924a2dd5ee983dff77 # v2.15.0
