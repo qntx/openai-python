@@ -67,7 +67,13 @@ def _parse_402_body(response: httpx2.Response) -> Any:
 
 
 class X402Httpx2SyncTransport(httpx2.BaseTransport):
-    """Sync httpx2 transport: 402 → sign via x402HTTPClientSync → retry. Fail closed."""
+    """Sync httpx2 transport: 402 → sign via x402HTTPClientSync → retry. Fail closed.
+
+    On a recovered payment result (x402 corrective 402 for cumulative batch-settlement
+    vouchers) the transport re-signs once, so a custom ``on_payment_response`` hook
+    that returns a recovered result makes the transport sign once more and must only
+    do that for cumulative-voucher schemes.
+    """
 
     RETRY_KEY = RETRY_KEY
     RECOVERY_KEY = RECOVERY_KEY
@@ -151,7 +157,13 @@ class X402Httpx2SyncTransport(httpx2.BaseTransport):
 
 
 class X402Httpx2AsyncTransport(httpx2.AsyncBaseTransport):
-    """Async httpx2 transport: 402 → sign via x402HTTPClient → retry. Fail closed."""
+    """Async httpx2 transport: 402 → sign via x402HTTPClient → retry. Fail closed.
+
+    On a recovered payment result (x402 corrective 402 for cumulative batch-settlement
+    vouchers) the transport re-signs once, so a custom ``on_payment_response`` hook
+    that returns a recovered result makes the transport sign once more and must only
+    do that for cumulative-voucher schemes.
+    """
 
     RETRY_KEY = RETRY_KEY
     RECOVERY_KEY = RECOVERY_KEY
