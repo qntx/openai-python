@@ -20,7 +20,6 @@ if TYPE_CHECKING:
 logger = logging.getLogger("x402_openai")
 
 RETRY_KEY = "_x402_is_retry"
-RECOVERY_KEY = "_x402_is_recovery"
 
 
 class PaymentError(Exception):
@@ -32,7 +31,6 @@ def _retry_request(
     extra_headers: dict[str, str],
     *,
     payment_retry: bool = False,
-    recovery_retry: bool = False,
 ) -> httpx2.Request:
     new_headers = dict(request.headers)
     new_headers.update(extra_headers)
@@ -40,8 +38,6 @@ def _retry_request(
     new_extensions = dict(request.extensions)
     if payment_retry:
         new_extensions[RETRY_KEY] = True
-    if recovery_retry:
-        new_extensions[RECOVERY_KEY] = True
     return httpx2.Request(
         method=request.method,
         url=request.url,
@@ -70,7 +66,6 @@ class X402Httpx2SyncTransport(httpx2.BaseTransport):
     """Sync httpx2 transport: 402 → sign via x402HTTPClientSync → retry. Fail closed."""
 
     RETRY_KEY = RETRY_KEY
-    RECOVERY_KEY = RECOVERY_KEY
 
     def __init__(
         self,
@@ -87,13 +82,11 @@ class X402Httpx2SyncTransport(httpx2.BaseTransport):
         extra_headers: dict[str, str],
         *,
         payment_retry: bool = False,
-        recovery_retry: bool = False,
     ) -> httpx2.Response:
         retry_request = _retry_request(
             request,
             extra_headers,
             payment_retry=payment_retry,
-            recovery_retry=recovery_retry,
         )
         return self._inner.handle_request(retry_request)
 
@@ -108,7 +101,7 @@ class X402Httpx2SyncTransport(httpx2.BaseTransport):
         if response.status_code != 402:
             return response
 
-        if request.extensions.get(RETRY_KEY) or request.extensions.get(RECOVERY_KEY):
+        if request.extensions.get(RETRY_KEY):
             return response
 
         logger.debug("received 402")
@@ -127,19 +120,7 @@ class X402Httpx2SyncTransport(httpx2.BaseTransport):
             payload = http.create_payment_payload(payment_required)
             headers = http.encode_payment_signature_header(payload)
             paid = self._send_retry(request, headers, payment_retry=True)
-            process_result = http.process_payment_result(
-                payload, paid.headers.get, paid.status_code
-            )
-            if process_result.recovered:
-                fresh_payload = http.create_payment_payload(payment_required)
-                fresh_headers = http.encode_payment_signature_header(fresh_payload)
-                recovery_response = self._send_retry(request, fresh_headers, recovery_retry=True)
-                http.process_payment_result(
-                    fresh_payload,
-                    recovery_response.headers.get,
-                    recovery_response.status_code,
-                )
-                return recovery_response
+            http.process_payment_result(payload, paid.headers.get, paid.status_code)
             return paid
         except PaymentError:
             raise
@@ -154,7 +135,6 @@ class X402Httpx2AsyncTransport(httpx2.AsyncBaseTransport):
     """Async httpx2 transport: 402 → sign via x402HTTPClient → retry. Fail closed."""
 
     RETRY_KEY = RETRY_KEY
-    RECOVERY_KEY = RECOVERY_KEY
 
     def __init__(
         self,
@@ -171,13 +151,11 @@ class X402Httpx2AsyncTransport(httpx2.AsyncBaseTransport):
         extra_headers: dict[str, str],
         *,
         payment_retry: bool = False,
-        recovery_retry: bool = False,
     ) -> httpx2.Response:
         retry_request = _retry_request(
             request,
             extra_headers,
             payment_retry=payment_retry,
-            recovery_retry=recovery_retry,
         )
         return await self._inner.handle_async_request(retry_request)
 
@@ -192,7 +170,7 @@ class X402Httpx2AsyncTransport(httpx2.AsyncBaseTransport):
         if response.status_code != 402:
             return response
 
-        if request.extensions.get(RETRY_KEY) or request.extensions.get(RECOVERY_KEY):
+        if request.extensions.get(RETRY_KEY):
             return response
 
         logger.debug("received 402")
@@ -211,21 +189,7 @@ class X402Httpx2AsyncTransport(httpx2.AsyncBaseTransport):
             payload = await http.create_payment_payload(payment_required)
             headers = http.encode_payment_signature_header(payload)
             paid = await self._send_retry(request, headers, payment_retry=True)
-            process_result = await http.process_payment_result(
-                payload, paid.headers.get, paid.status_code
-            )
-            if process_result.recovered:
-                fresh_payload = await http.create_payment_payload(payment_required)
-                fresh_headers = http.encode_payment_signature_header(fresh_payload)
-                recovery_response = await self._send_retry(
-                    request, fresh_headers, recovery_retry=True
-                )
-                await http.process_payment_result(
-                    fresh_payload,
-                    recovery_response.headers.get,
-                    recovery_response.status_code,
-                )
-                return recovery_response
+            await http.process_payment_result(payload, paid.headers.get, paid.status_code)
             return paid
         except PaymentError:
             raise

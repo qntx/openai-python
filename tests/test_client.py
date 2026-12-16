@@ -12,11 +12,22 @@ import pytest
 from x402 import x402Client, x402ClientSync
 
 import x402_openai as api
+from tests.test_transport import AsyncStubHttp, StubHttp
 from x402_openai import AsyncX402OpenAI, SvmConfig, TvmConfig, X402OpenAI
 from x402_openai._payments import BuiltClient
+from x402_openai._transport import PaymentError
 
 EVM_KEY = "0xac0974dac38f24671676c33098b7abf185c4d7b8d04844c06a56a24126c6dcbd"
 TVM_KEY = "11" * 32
+
+
+def _install_mock_transport(client: X402OpenAI | AsyncX402OpenAI, handler: Any) -> None:
+    transport = client._lifecycle.http_client._transport
+    transport._inner = httpx2.MockTransport(handler)
+
+
+def _disable_env_proxy_mounts(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("x402_openai._client.get_environment_proxies", lambda: {})
 
 
 def test_defaults_base_url() -> None:
@@ -32,6 +43,22 @@ def test_async_defaults_base_url() -> None:
 def test_is_openai_subclass() -> None:
     client = X402OpenAI(evm="0x1")
     assert isinstance(client, openai.OpenAI)
+
+
+def test_sync_client_defaults_to_no_retries() -> None:
+    client = X402OpenAI(evm="0x1")
+    assert client.max_retries == 0
+    assert client.with_options(timeout=5).max_retries == 0
+    explicit = X402OpenAI(evm="0x1", max_retries=2)
+    assert explicit.with_options(timeout=5).max_retries == 2
+
+
+def test_async_client_defaults_to_no_retries() -> None:
+    client = AsyncX402OpenAI(evm="0x1")
+    assert client.max_retries == 0
+    assert client.with_options(timeout=5).max_retries == 0
+    explicit = AsyncX402OpenAI(evm="0x1", max_retries=2)
+    assert explicit.with_options(timeout=5).max_retries == 2
 
 
 def test_throws_when_no_credentials() -> None:
@@ -377,6 +404,96 @@ async def test_async_close_during_build_disposes_just_built_client() -> None:
         await lifecycle._ensure_http()
     assert dispose_calls == 1
     assert lifecycle._built is None
+
+
+def test_sync_default_client_paid_timeout_signs_once(monkeypatch: pytest.MonkeyPatch) -> None:
+    _disable_env_proxy_mounts(monkeypatch)
+    client = X402OpenAI(evm=EVM_KEY)
+    http = StubHttp()
+    calls = {"n": 0}
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        calls["n"] += 1
+        if "PAYMENT-SIGNATURE" not in request.headers:
+            return httpx2.Response(402, content=b"{}", request=request)
+        raise httpx2.ReadTimeout("timed out")
+
+    def fake_build(options: object, *, sync: bool) -> BuiltClient:
+        assert sync is True
+        return BuiltClient(http=http, dispose=lambda: None)
+
+    _install_mock_transport(client, handler)
+    with (
+        patch("x402_openai._client.build_x402_client", fake_build),
+        pytest.raises(openai.APIConnectionError) as exc_info,
+    ):
+        client.models.list()
+
+    assert type(exc_info.value) is openai.APIConnectionError
+    assert isinstance(exc_info.value.__cause__, PaymentError)
+    assert isinstance(exc_info.value.__cause__.__cause__, httpx2.ReadTimeout)
+    assert http.create_calls == 1
+    assert calls["n"] == 2
+
+
+async def test_async_default_client_paid_503_signs_once(monkeypatch: pytest.MonkeyPatch) -> None:
+    _disable_env_proxy_mounts(monkeypatch)
+    client = AsyncX402OpenAI(evm=EVM_KEY)
+    http = AsyncStubHttp()
+    calls = {"n": 0}
+
+    async def handler(request: httpx2.Request) -> httpx2.Response:
+        calls["n"] += 1
+        if "PAYMENT-SIGNATURE" not in request.headers:
+            return httpx2.Response(402, content=b"{}", request=request)
+        return httpx2.Response(503, content=b"upstream error", request=request)
+
+    def fake_build(options: object, *, sync: bool) -> BuiltClient:
+        assert sync is False
+        return BuiltClient(http=http, dispose=lambda: None)
+
+    _install_mock_transport(client, handler)
+    with (
+        patch("x402_openai._client.build_x402_client", fake_build),
+        pytest.raises(openai.InternalServerError),
+    ):
+        await client.models.list()
+
+    assert http.create_calls == 1
+    assert calls["n"] == 2
+
+
+def test_sync_explicit_max_retries_can_sign_again(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Opt-in retries re-enter the 402 flow and sign a new payment each attempt."""
+    _disable_env_proxy_mounts(monkeypatch)
+    client = X402OpenAI(evm=EVM_KEY, max_retries=2)
+    http = StubHttp()
+    calls = {"n": 0}
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        calls["n"] += 1
+        if "PAYMENT-SIGNATURE" not in request.headers:
+            return httpx2.Response(402, content=b"{}", request=request)
+        return httpx2.Response(
+            503,
+            content=b"upstream error",
+            headers={"retry-after-ms": "1"},
+            request=request,
+        )
+
+    def fake_build(options: object, *, sync: bool) -> BuiltClient:
+        assert sync is True
+        return BuiltClient(http=http, dispose=lambda: None)
+
+    _install_mock_transport(client, handler)
+    with (
+        patch("x402_openai._client.build_x402_client", fake_build),
+        pytest.raises(openai.InternalServerError),
+    ):
+        client.models.list()
+
+    assert http.create_calls == 3
+    assert calls["n"] == 6
 
 
 def test_inner_transport_uses_openai_limits_and_env_proxy(monkeypatch: pytest.MonkeyPatch) -> None:

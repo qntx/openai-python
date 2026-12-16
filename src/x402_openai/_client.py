@@ -162,6 +162,11 @@ class X402OpenAI(openai.OpenAI):
 
     Provide at least one of ``evm``, ``svm``, ``tvm``, or ``x402_client``. Default
     ``base_url`` is ``https://llm.qntx.org/v1``.
+
+    SDK retries are disabled by default because every retried request that hits a
+    402 signs and may settle a new payment. Pass ``max_retries > 0`` to opt back in;
+    a retry after a paid request (timeout, 408/409/429/5xx) can settle another
+    payment.
     """
 
     def __init__(
@@ -176,6 +181,7 @@ class X402OpenAI(openai.OpenAI):
         x402_client: x402ClientSync | None = None,
         base_url: str | httpx2.URL | None = None,
         api_key: str | None = "x402",
+        max_retries: int = 0,
         **kwargs: Any,
     ) -> None:
         lifecycle = kwargs.pop("_lifecycle", None)
@@ -186,6 +192,7 @@ class X402OpenAI(openai.OpenAI):
                 api_key=api_key,
                 base_url=base_url or DEFAULT_BASE_URL,
                 http_client=lifecycle.http_client,
+                max_retries=max_retries,
                 **kwargs,
             )
             self._lifecycle = lifecycle
@@ -206,6 +213,7 @@ class X402OpenAI(openai.OpenAI):
             api_key=api_key,
             base_url=base_url or DEFAULT_BASE_URL,
             http_client=lifecycle.http_client,
+            max_retries=max_retries,
             **kwargs,
         )
         self._lifecycle = lifecycle
@@ -224,6 +232,11 @@ class AsyncX402OpenAI(openai.AsyncOpenAI):
     """Asynchronous OpenAI client with transparent x402 payment.
 
     Same payment parameters as :class:`X402OpenAI`.
+
+    SDK retries are disabled by default because every retried request that hits a
+    402 signs and may settle a new payment. Pass ``max_retries > 0`` to opt back in;
+    a retry after a paid request (timeout, 408/409/429/5xx) can settle another
+    payment.
     """
 
     def __init__(
@@ -238,6 +251,7 @@ class AsyncX402OpenAI(openai.AsyncOpenAI):
         x402_client: x402Client | None = None,
         base_url: str | httpx2.URL | None = None,
         api_key: str | None = "x402",
+        max_retries: int = 0,
         **kwargs: Any,
     ) -> None:
         lifecycle = kwargs.pop("_lifecycle", None)
@@ -248,6 +262,7 @@ class AsyncX402OpenAI(openai.AsyncOpenAI):
                 api_key=api_key,
                 base_url=base_url or DEFAULT_BASE_URL,
                 http_client=lifecycle.http_client,
+                max_retries=max_retries,
                 **kwargs,
             )
             self._lifecycle = lifecycle
@@ -268,6 +283,7 @@ class AsyncX402OpenAI(openai.AsyncOpenAI):
             api_key=api_key,
             base_url=base_url or DEFAULT_BASE_URL,
             http_client=lifecycle.http_client,
+            max_retries=max_retries,
             **kwargs,
         )
         self._lifecycle = lifecycle
