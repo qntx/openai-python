@@ -10,6 +10,7 @@ import httpx2
 import pytest
 
 from x402_openai._transport import (
+    RECOVERY_KEY,
     RETRY_KEY,
     PaymentError,
     X402Httpx2AsyncTransport,
@@ -25,11 +26,13 @@ class StubHttp:
         recovered: bool = False,
         fail: bool = False,
         payment_error: bool = False,
+        unique_signatures: bool = False,
     ) -> None:
         self.hook_headers = hook_headers
         self.recovered = recovered
         self.fail = fail
         self.payment_error = payment_error
+        self.unique_signatures = unique_signatures
         self.create_calls = 0
         self.process_calls = 0
         self.urls: list[str] = []
@@ -52,7 +55,8 @@ class StubHttp:
         return {"stub": "payload"}
 
     def encode_payment_signature_header(self, payload: object) -> dict[str, str]:
-        return {"PAYMENT-SIGNATURE": "signed"}
+        signature = f"signed-{self.create_calls}" if self.unique_signatures else "signed"
+        return {"PAYMENT-SIGNATURE": signature}
 
     def process_payment_result(
         self, payload: object, get_header: Any, status: int
@@ -60,6 +64,14 @@ class StubHttp:
         self.process_calls += 1
         recovered = self.recovered and self.process_calls == 1
         return SimpleNamespace(recovered=recovered)
+
+
+class AlwaysRecoveredStubHttp(StubHttp):
+    def process_payment_result(
+        self, payload: object, get_header: Any, status: int
+    ) -> SimpleNamespace:
+        self.process_calls += 1
+        return SimpleNamespace(recovered=True)
 
 
 class AsyncStubHttp(StubHttp):
@@ -77,6 +89,14 @@ class AsyncStubHttp(StubHttp):
         self, payload: object, get_header: Any, status: int
     ) -> SimpleNamespace:
         return super().process_payment_result(payload, get_header, status)
+
+
+class AlwaysRecoveredAsyncStubHttp(AsyncStubHttp):
+    async def process_payment_result(  # type: ignore[override]
+        self, payload: object, get_header: Any, status: int
+    ) -> SimpleNamespace:
+        self.process_calls += 1
+        return SimpleNamespace(recovered=True)
 
 
 class CloseTrackingTransport(httpx2.BaseTransport):
@@ -226,24 +246,73 @@ def test_sync_paid_402_returns_without_second_signature() -> None:
     assert calls["n"] == 2
 
 
-def test_sync_recovered_result_does_not_sign_again() -> None:
-    http = StubHttp(recovered=True)
+def test_sync_no_retry_loop_on_recovery_key() -> None:
+    http = StubHttp()
+    calls = {"n": 0}
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        calls["n"] += 1
+        return httpx2.Response(402, content=b"{}", request=request)
+
+    transport = X402Httpx2SyncTransport(lambda: http, inner=httpx2.MockTransport(handler))
+    request = httpx2.Request(
+        "GET",
+        "https://example.com/v1/models",
+        extensions={RECOVERY_KEY: True},
+    )
+    response = transport.handle_request(request)
+    assert response.status_code == 402
+    assert calls["n"] == 1
+    assert http.create_calls == 0
+
+
+def test_sync_recovered_result_re_signs_once() -> None:
+    http = StubHttp(recovered=True, unique_signatures=True)
     calls = {"n": 0}
 
     def handler(request: httpx2.Request) -> httpx2.Response:
         calls["n"] += 1
         if calls["n"] == 1:
             return httpx2.Response(402, content=b"first", request=request)
-        assert request.headers["PAYMENT-SIGNATURE"] == "signed"
-        return httpx2.Response(402, content=b"paid-402", request=request)
+        if calls["n"] == 2:
+            assert RETRY_KEY in request.extensions
+            assert request.headers["PAYMENT-SIGNATURE"] == "signed-1"
+            return httpx2.Response(402, content=b"paid-402", request=request)
+        assert RECOVERY_KEY in request.extensions
+        assert request.headers["PAYMENT-SIGNATURE"] == "signed-2"
+        return httpx2.Response(200, content=b"recovered", request=request)
+
+    transport = X402Httpx2SyncTransport(lambda: http, inner=httpx2.MockTransport(handler))
+    response = transport.handle_request(httpx2.Request("GET", "https://example.com/v1/models"))
+    assert response.status_code == 200
+    assert response.read() == b"recovered"
+    assert http.create_calls == 2
+    assert http.process_calls == 2
+    assert calls["n"] == 3
+
+
+def test_sync_second_recovered_result_does_not_sign_again() -> None:
+    http = AlwaysRecoveredStubHttp(unique_signatures=True)
+    calls = {"n": 0}
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        calls["n"] += 1
+        if calls["n"] == 1:
+            return httpx2.Response(402, content=b"first", request=request)
+        if RETRY_KEY in request.extensions:
+            assert request.headers["PAYMENT-SIGNATURE"] == "signed-1"
+        else:
+            assert RECOVERY_KEY in request.extensions
+            assert request.headers["PAYMENT-SIGNATURE"] == "signed-2"
+        return httpx2.Response(402, content=b"signed-402", request=request)
 
     transport = X402Httpx2SyncTransport(lambda: http, inner=httpx2.MockTransport(handler))
     response = transport.handle_request(httpx2.Request("GET", "https://example.com/v1/models"))
     assert response.status_code == 402
-    assert response.read() == b"paid-402"
-    assert http.create_calls == 1
-    assert http.process_calls == 1
-    assert calls["n"] == 2
+    assert response.read() == b"signed-402"
+    assert http.create_calls == 2
+    assert http.process_calls == 2
+    assert calls["n"] == 3
 
 
 def test_sync_hook_header_retry_non_402_skips_signing() -> None:
@@ -410,16 +479,71 @@ async def test_async_paid_402_returns_without_second_signature() -> None:
     assert calls["n"] == 2
 
 
-async def test_async_recovered_result_does_not_sign_again() -> None:
-    http = AsyncStubHttp(recovered=True)
+async def test_async_no_retry_loop_on_recovery_key() -> None:
+    http = AsyncStubHttp()
+    calls = {"n": 0}
+
+    async def handler(request: httpx2.Request) -> httpx2.Response:
+        calls["n"] += 1
+        return httpx2.Response(402, content=b"{}", request=request)
+
+    async def ensure() -> AsyncStubHttp:
+        return http
+
+    transport = X402Httpx2AsyncTransport(ensure, inner=RecordingAsyncTransport(handler))
+    request = httpx2.Request(
+        "GET",
+        "https://example.com/x",
+        extensions={RECOVERY_KEY: True},
+    )
+    response = await transport.handle_async_request(request)
+    assert response.status_code == 402
+    assert calls["n"] == 1
+    assert http.create_calls == 0
+
+
+async def test_async_recovered_result_re_signs_once() -> None:
+    http = AsyncStubHttp(recovered=True, unique_signatures=True)
     calls = {"n": 0}
 
     async def handler(request: httpx2.Request) -> httpx2.Response:
         calls["n"] += 1
         if calls["n"] == 1:
             return httpx2.Response(402, content=b"first", request=request)
-        assert request.headers["PAYMENT-SIGNATURE"] == "signed"
-        return httpx2.Response(402, content=b"paid-402", request=request)
+        if calls["n"] == 2:
+            assert RETRY_KEY in request.extensions
+            assert request.headers["PAYMENT-SIGNATURE"] == "signed-1"
+            return httpx2.Response(402, content=b"paid-402", request=request)
+        assert RECOVERY_KEY in request.extensions
+        assert request.headers["PAYMENT-SIGNATURE"] == "signed-2"
+        return httpx2.Response(200, content=b"recovered", request=request)
+
+    async def ensure() -> AsyncStubHttp:
+        return http
+
+    transport = X402Httpx2AsyncTransport(ensure, inner=RecordingAsyncTransport(handler))
+    response = await transport.handle_async_request(httpx2.Request("GET", "https://example.com/x"))
+    assert response.status_code == 200
+    assert await response.aread() == b"recovered"
+    assert http.create_calls == 2
+    assert http.process_calls == 2
+    assert calls["n"] == 3
+
+
+async def test_async_second_recovered_result_does_not_sign_again() -> None:
+    http = AlwaysRecoveredAsyncStubHttp(unique_signatures=True)
+    calls = {"n": 0}
+
+    async def handler(request: httpx2.Request) -> httpx2.Response:
+        calls["n"] += 1
+        if calls["n"] == 1:
+            return httpx2.Response(402, content=b"first", request=request)
+        if RETRY_KEY in request.extensions:
+            assert request.headers["PAYMENT-SIGNATURE"] == "signed-1"
+        else:
+            assert RECOVERY_KEY in request.extensions
+            assert request.headers["PAYMENT-SIGNATURE"] == "signed-2"
+        return httpx2.Response(402, content=b"signed-402", request=request)
 
     async def ensure() -> AsyncStubHttp:
         return http
@@ -427,10 +551,10 @@ async def test_async_recovered_result_does_not_sign_again() -> None:
     transport = X402Httpx2AsyncTransport(ensure, inner=RecordingAsyncTransport(handler))
     response = await transport.handle_async_request(httpx2.Request("GET", "https://example.com/x"))
     assert response.status_code == 402
-    assert await response.aread() == b"paid-402"
-    assert http.create_calls == 1
-    assert http.process_calls == 1
-    assert calls["n"] == 2
+    assert await response.aread() == b"signed-402"
+    assert http.create_calls == 2
+    assert http.process_calls == 2
+    assert calls["n"] == 3
 
 
 async def test_async_hook_skips_signing() -> None:

@@ -166,7 +166,9 @@ class X402OpenAI(openai.OpenAI):
     SDK retries are disabled by default because every retried request that hits a
     402 signs and may settle a new payment. Pass ``max_retries > 0`` to opt back in;
     a retry after a paid request (timeout, 408/409/429/5xx) can settle another
-    payment.
+    payment. With ``max_retries > 0`` the SDK also retries a transport
+    ``PaymentError``, for example a ``ReadTimeout`` on the paid request wrapped as
+    ``PaymentError``.
     """
 
     def __init__(
@@ -236,7 +238,9 @@ class AsyncX402OpenAI(openai.AsyncOpenAI):
     SDK retries are disabled by default because every retried request that hits a
     402 signs and may settle a new payment. Pass ``max_retries > 0`` to opt back in;
     a retry after a paid request (timeout, 408/409/429/5xx) can settle another
-    payment.
+    payment. With ``max_retries > 0`` the SDK also retries a transport
+    ``PaymentError``, for example a ``ReadTimeout`` on the paid request wrapped as
+    ``PaymentError``.
     """
 
     def __init__(

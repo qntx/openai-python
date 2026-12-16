@@ -496,6 +496,39 @@ def test_sync_explicit_max_retries_can_sign_again(monkeypatch: pytest.MonkeyPatc
     assert calls["n"] == 6
 
 
+async def test_async_explicit_max_retries_can_sign_again(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Opt-in retries re-enter the 402 flow and sign a new payment each attempt."""
+    _disable_env_proxy_mounts(monkeypatch)
+    client = AsyncX402OpenAI(evm=EVM_KEY, max_retries=2)
+    http = AsyncStubHttp()
+    calls = {"n": 0}
+
+    async def handler(request: httpx2.Request) -> httpx2.Response:
+        calls["n"] += 1
+        if "PAYMENT-SIGNATURE" not in request.headers:
+            return httpx2.Response(402, content=b"{}", request=request)
+        return httpx2.Response(
+            503,
+            content=b"upstream error",
+            headers={"retry-after-ms": "1"},
+            request=request,
+        )
+
+    def fake_build(options: object, *, sync: bool) -> BuiltClient:
+        assert sync is False
+        return BuiltClient(http=http, dispose=lambda: None)
+
+    _install_mock_transport(client, handler)
+    with (
+        patch("x402_openai._client.build_x402_client", fake_build),
+        pytest.raises(openai.InternalServerError),
+    ):
+        await client.models.list()
+
+    assert http.create_calls == 3
+    assert calls["n"] == 6
+
+
 def test_inner_transport_uses_openai_limits_and_env_proxy(monkeypatch: pytest.MonkeyPatch) -> None:
     captured: list[dict[str, Any]] = []
     real = httpx2.HTTPTransport
