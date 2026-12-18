@@ -4,7 +4,7 @@ from typing import Any
 
 import pytest
 
-pytest.importorskip("solana.rpc.api")
+pytest.importorskip("x402.mechanisms.svm")
 
 from x402.mechanisms.svm.exact import ExactSvmScheme
 from x402.schemas import PaymentRequired, PaymentRequirements, ResourceInfo
