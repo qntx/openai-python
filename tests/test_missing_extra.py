@@ -28,8 +28,6 @@ def test_missing_svm_extra_import_error(monkeypatch: pytest.MonkeyPatch) -> None
     for name in list(sys.modules):
         if name == "solders" or name.startswith("solders."):
             monkeypatch.setitem(sys.modules, name, None)
-        if name == "solana" or name.startswith("solana."):
-            monkeypatch.setitem(sys.modules, name, None)
         if name == "x402.mechanisms.svm" or name.startswith("x402.mechanisms.svm."):
             monkeypatch.setitem(sys.modules, name, None)
 

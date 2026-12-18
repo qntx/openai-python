@@ -24,7 +24,7 @@ repos:
     rev: v2.4.1
     hooks:
       - id: mypy
-        additional_dependencies: ["openai>=3.7.0", "httpx2>=2.12.0", "x402>=2.21.0"]
+        additional_dependencies: ["openai>=3.7.0", "httpx2>=2.12.0", "x402>=2.31.0"]
         args: [--strict, --config-file=pyproject.toml]
         pass_filenames: false
         entry: mypy src/x402_openai

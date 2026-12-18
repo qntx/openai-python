@@ -26,21 +26,19 @@ classifiers = [
 dependencies = [
     "openai>=3.7.0",
     "httpx2>=2.12.0",
-    "x402>=2.21.0",
+    "x402>=2.31.0",
 ]
 
 [project.optional-dependencies]
 evm = [
-    "x402[evm]>=2.21.0",
+    "x402[evm]>=2.31.0",
     "eth-account>=0.13.0",
 ]
 svm = [
-    "x402[svm]>=2.21.0",
-    # x402 2.21 ExactSvmScheme imports solana.rpc.api, removed in solana 0.40.
-    "solana>=0.36.0,<0.40",
+    "x402[svm]>=2.31.0",
 ]
 tvm = [
-    "x402[tvm]>=2.21.0",
+    "x402[tvm]>=2.31.0",
 ]
 all = [
     "x402-openai[evm]",
