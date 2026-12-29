@@ -23,8 +23,8 @@ RETRY_KEY = "_x402_is_retry"
 RECOVERY_KEY = "_x402_is_recovery"
 
 
-class PaymentError(Exception):
-    """Base class for payment-related errors."""
+class PaymentError(httpx2.TransportError):
+    """Payment failure raised through the httpx2 transport API."""
 
 
 def _retry_request(
