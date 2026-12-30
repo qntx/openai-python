@@ -12,7 +12,7 @@ permissions:
 
 jobs:
   publish:
-    uses: qntx/workflows/.github/workflows/publish-pypi.yml@17df48621f924b8405a6b105e1cbe335563f37b6 # v3.1.0
+    uses: qntx/workflows/.github/workflows/publish-pypi.yml@735699cf6f3b4c95cd47068a17ae4e3d13e71a6d # v4.1.1
     permissions:
       contents: read
       id-token: write
